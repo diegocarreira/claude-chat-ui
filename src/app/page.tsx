@@ -31,6 +31,7 @@ export default function Home() {
   const [showSystemMessage, setShowSystemMessage] = useState(false);
   const [showSidebar, setShowSidebar] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const systemMessageTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   const currentConversation = useMemo(() => {
     return conversations.find((c) => c.id === activeConversationId) || null;
@@ -38,6 +39,37 @@ export default function Home() {
   const currentMessages = useMemo(() => {
     return currentConversation?.messages || [];
   }, [currentConversation]);
+
+  // Update system message when active conversation changes
+  useEffect(() => {
+    if (currentConversation) {
+      setSystemMessage(currentConversation.systemMessage);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentConversation?.id, currentConversation?.systemMessage]);
+
+  // Custom handler for system message changes with debouncing
+  const handleSystemMessageChange = (newMessage: string) => {
+    setSystemMessage(newMessage);
+
+    // Clear any existing timeout
+    if (systemMessageTimeoutRef.current) {
+      clearTimeout(systemMessageTimeoutRef.current);
+    }
+
+    // Set a new timeout to update after a brief delay
+    systemMessageTimeoutRef.current = setTimeout(() => {
+      if (activeConversationId) {
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === activeConversationId
+              ? { ...c, systemMessage: newMessage, updatedAt: new Date() }
+              : c
+          )
+        );
+      }
+    }, 300); // 300ms debounce
+  };
 
   const generateTitleFromContent = (content: string) => {
     const trimmed = content.trim();
@@ -52,6 +84,8 @@ export default function Home() {
       id: newId,
       title: "New chat",
       messages: [],
+      systemMessage:
+        "You are Claude, a helpful AI assistant created by Anthropic. Be helpful, harmless, and honest.",
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -81,14 +115,11 @@ export default function Home() {
       }
     }
 
-    // Load system message
-    const savedSystemMessage = localStorage.getItem("claude-system-message");
-    if (savedSystemMessage) {
-      setSystemMessage(savedSystemMessage);
-    }
-
     // Load conversations (with migration from single conversation if needed)
     const savedConversations = localStorage.getItem("claude-conversations");
+    const defaultSystemMessage =
+      "You are Claude, a helpful AI assistant created by Anthropic. Be helpful, harmless, and honest.";
+
     if (savedConversations) {
       try {
         const raw = JSON.parse(savedConversations) as Array<
@@ -96,10 +127,12 @@ export default function Home() {
             createdAt: string;
             updatedAt: string;
             messages: Array<Omit<Message, "timestamp"> & { timestamp: string }>;
+            systemMessage?: string; // Optional for migration
           }
         >;
         const parsed: Conversation[] = raw.map((c) => ({
           ...c,
+          systemMessage: c.systemMessage || defaultSystemMessage, // Migrate old conversations
           createdAt: new Date(c.createdAt),
           updatedAt: new Date(c.updatedAt),
           messages: c.messages.map((m) => ({
@@ -133,16 +166,23 @@ export default function Home() {
           }));
           const firstText =
             messagesWithDates.find((m) => m.content)?.content ?? "New chat";
+
+          // Check for old global system message for migration
+          const savedSystemMessage = localStorage.getItem(
+            "claude-system-message"
+          );
           const conv: Conversation = {
             id: Date.now().toString(),
             title: generateTitleFromContent(firstText),
             messages: messagesWithDates,
+            systemMessage: savedSystemMessage || defaultSystemMessage,
             createdAt: new Date(),
             updatedAt: new Date(),
           };
           setConversations([conv]);
           setActiveConversationId(conv.id);
           localStorage.removeItem("claude-conversation");
+          localStorage.removeItem("claude-system-message"); // Remove old global system message
           localStorage.setItem("claude-conversations", JSON.stringify([conv]));
         } catch (error) {
           console.error("Error migrating single conversation:", error);
@@ -155,6 +195,7 @@ export default function Home() {
           id,
           title: "New chat",
           messages: [],
+          systemMessage: defaultSystemMessage,
           createdAt: new Date(),
           updatedAt: new Date(),
         };
@@ -191,15 +232,19 @@ export default function Home() {
     localStorage.setItem("claude-selected-model", selectedModel);
   }, [selectedModel]);
 
-  // Save system message to localStorage when it changes
-  useEffect(() => {
-    localStorage.setItem("claude-system-message", systemMessage);
-  }, [systemMessage]);
-
   // Scroll to bottom when current conversation messages change
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [currentMessages]);
+
+  // Cleanup timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (systemMessageTimeoutRef.current) {
+        clearTimeout(systemMessageTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const sendMessage = async () => {
     if (!inputMessage.trim() || !apiKey) return;
@@ -331,6 +376,8 @@ export default function Home() {
       id,
       title: "New chat",
       messages: [],
+      systemMessage:
+        "You are Claude, a helpful AI assistant created by Anthropic. Be helpful, harmless, and honest.",
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -351,6 +398,8 @@ export default function Home() {
           id,
           title: "New chat",
           messages: [],
+          systemMessage:
+            "You are Claude, a helpful AI assistant created by Anthropic. Be helpful, harmless, and honest.",
           createdAt: new Date(),
           updatedAt: new Date(),
         };
@@ -398,7 +447,7 @@ export default function Home() {
       {showSystemMessage && (
         <SystemMessagePanel
           value={systemMessage}
-          onChange={setSystemMessage}
+          onChange={handleSystemMessageChange}
           onClose={() => setShowSystemMessage(false)}
         />
       )}
